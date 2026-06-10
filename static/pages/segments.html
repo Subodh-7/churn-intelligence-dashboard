@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Segments — Churn Intelligence</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/shared.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+<div id="sidebar-mount"></div>
+<main class="main">
+  <div class="page-header">
+    <div><h1>Segments</h1><p>RFM-based customer segmentation deep dive</p></div>
+  </div>
+  <div id="segCards" class="loading"><span class="spinner"></span>Loading segments...</div>
+  <div class="two-col" style="margin-top:20px">
+    <div class="card"><div class="card-title">Segment Size Comparison</div><canvas id="sizeChart" height="220"></canvas></div>
+    <div class="card"><div class="card-title">Avg Churn Rate by Segment</div><canvas id="churnChart" height="220"></canvas></div>
+  </div>
+  <div class="two-col">
+    <div class="card"><div class="card-title">Avg Spend by Segment</div><canvas id="spendChart" height="200"></canvas></div>
+    <div class="card"><div class="card-title">Avg CSAT by Segment</div><canvas id="csatChart" height="200"></canvas></div>
+  </div>
+  <div class="table-card" id="segDetailCard" style="display:none">
+    <div class="table-header">
+      <div class="table-title" id="segDetailTitle">Segment Customers</div>
+      <button class="btn btn-secondary btn-sm" onclick="closeSegDetail()">✕ Close</button>
+    </div>
+    <div id="segDetailTable"></div>
+    <div class="pagination" id="segPagination"></div>
+  </div>
+</main>
+<div id="toast" class="toast"></div>
+<script src="/static/js/shared.js"></script>
+<script>
+document.getElementById('sidebar-mount').innerHTML = renderSidebar();
+const SEG_COLORS = {Champions:'#f59e0b','At-Risk':'#ef4444',Loyal:'#10b981','Discount-Sensitive':'#a78bfa',Dormant:'#6b6b8a'};
+const CHART_OPT = {plugins:{legend:{display:false}},scales:{
+  x:{ticks:{color:'#6b6b8a',font:{family:'JetBrains Mono',size:10}},grid:{color:'#1e1e2e'}},
+  y:{ticks:{color:'#6b6b8a',font:{family:'JetBrains Mono',size:10}},grid:{color:'#1e1e2e'}}}};
+let segPage=1, currentSeg='';
+
+async function init() {
+  const segs = await apiGet('/api/segments');
+  renderSegCards(segs);
+  renderCharts(segs);
+}
+
+function renderSegCards(segs) {
+  document.getElementById('segCards').innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(${segs.length},1fr);gap:16px;margin-bottom:24px">
+      ${segs.map(s=>`
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px;
+          border-top:3px solid ${SEG_COLORS[s.segment]||'#fff'};cursor:pointer;transition:transform .2s"
+          onclick="loadSegDetail('${s.segment}')"
+          onmouseover="this.style.transform='translateY(-3px)'"
+          onmouseout="this.style.transform='translateY(0)'">
+          <div style="font-size:11px;font-weight:700;color:${SEG_COLORS[s.segment]||'#fff'};text-transform:uppercase;letter-spacing:.5px;margin-bottom:12px">${s.segment}</div>
+          <div style="font-size:32px;font-weight:800;font-family:var(--mono);margin-bottom:12px">${s.cnt}</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px">
+            <div><div style="color:var(--muted)">Churn Rate</div><div style="font-weight:700;color:${SEG_COLORS[s.segment]||'#fff'}">${(s.avg_churn*100).toFixed(0)}%</div></div>
+            <div><div style="color:var(--muted)">Avg Spend</div><div style="font-weight:700">₹${(s.avg_spend/1000).toFixed(0)}K</div></div>
+            <div><div style="color:var(--muted)">Avg Orders</div><div style="font-weight:700">${Number(s.avg_orders).toFixed(1)}</div></div>
+            <div><div style="color:var(--muted)">Avg CSAT</div><div style="font-weight:700">${Number(s.avg_csat).toFixed(1)}/5</div></div>
+            <div><div style="color:var(--muted)">🔴 High Risk</div><div style="font-weight:700;color:var(--red)">${s.high_risk}</div></div>
+            <div><div style="color:var(--muted)">⭐ Loyal</div><div style="font-weight:700;color:var(--gold)">${s.loyalty_members}</div></div>
+          </div>
+          <div style="margin-top:12px;font-size:10px;color:var(--muted);text-align:center">Click to view customers →</div>
+        </div>`).join('')}
+    </div>`;
+}
+
+function renderCharts(segs) {
+  const labels = segs.map(s=>s.segment);
+  const colors = segs.map(s=>SEG_COLORS[s.segment]||'#6b6b8a');
+  new Chart(document.getElementById('sizeChart'),{type:'bar',data:{labels,datasets:[{data:segs.map(s=>s.cnt),backgroundColor:colors,borderRadius:4}]},options:{...CHART_OPT}});
+  new Chart(document.getElementById('churnChart'),{type:'bar',data:{labels,datasets:[{data:segs.map(s=>+(s.avg_churn*100).toFixed(1)),backgroundColor:colors,borderRadius:4}]},options:{...CHART_OPT}});
+  new Chart(document.getElementById('spendChart'),{type:'bar',data:{labels,datasets:[{data:segs.map(s=>+s.avg_spend.toFixed(0)),backgroundColor:colors,borderRadius:4}]},options:{...CHART_OPT}});
+  new Chart(document.getElementById('csatChart'),{type:'bar',data:{labels,datasets:[{data:segs.map(s=>+Number(s.avg_csat).toFixed(2)),backgroundColor:colors,borderRadius:4}]},options:{...CHART_OPT,scales:{...CHART_OPT.scales,y:{...CHART_OPT.scales.y,min:0,max:5}}}});
+}
+
+async function loadSegDetail(seg, page=1) {
+  currentSeg=seg; segPage=page;
+  document.getElementById('segDetailCard').style.display='block';
+  document.getElementById('segDetailTitle').textContent=`${seg} — Customers`;
+  document.getElementById('segDetailTable').innerHTML='<div class="loading"><span class="spinner"></span></div>';
+  const data = await apiGet(`/api/segments/${encodeURIComponent(seg)}/customers?page=${page}&page_size=20`);
+  document.getElementById('segDetailTable').innerHTML=`
+    <table><thead><tr>
+      <th>Customer ID</th><th>Risk</th><th>Churn Prob</th><th>City</th>
+      <th>Orders</th><th>Spend</th><th>Last Order</th><th>CSAT</th>
+    </tr></thead><tbody>
+    ${data.customers.map(c=>`<tr>
+      <td><span class="cid">${c.customer_id}</span></td>
+      <td>${riskBadge(c.risk_label)}</td>
+      <td>${probBar(c.churn_probability)}</td>
+      <td style="font-size:12px">${c.city}</td>
+      <td style="font-family:var(--mono)">${c.total_orders}</td>
+      <td style="font-family:var(--mono)">${moneyFmt(c.total_spend)}</td>
+      <td style="font-family:var(--mono);font-size:11px">${recencyLabel(c.recency_days)}</td>
+      <td style="font-family:var(--mono)">${Number(c.avg_csat).toFixed(1)}</td>
+    </tr>`).join('')}
+    </tbody></table>`;
+  const totalPages=Math.ceil(data.total/20);
+  document.getElementById('segPagination').innerHTML=`
+    <div class="page-info">Page ${page} of ${totalPages} · ${data.total} customers</div>
+    <div style="display:flex;gap:8px">
+      <button class="page-btn" onclick="loadSegDetail('${seg}',${page-1})" ${page===1?'disabled':''}>← Prev</button>
+      <button class="page-btn" onclick="loadSegDetail('${seg}',${page+1})" ${page>=totalPages?'disabled':''}>Next →</button>
+    </div>`;
+  document.getElementById('segDetailCard').scrollIntoView({behavior:'smooth'});
+}
+
+function closeSegDetail() {
+  document.getElementById('segDetailCard').style.display='none';
+}
+
+init().catch(console.error);
+</script>
+</body></html>

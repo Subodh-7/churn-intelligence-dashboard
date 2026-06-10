@@ -1,0 +1,6 @@
+churn_intelligence.db
+__pycache__/
+app/__pycache__/
+*.pyc
+*.pyo
+.env

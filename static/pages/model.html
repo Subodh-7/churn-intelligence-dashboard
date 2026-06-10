@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Model — Churn Intelligence</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/shared.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+<div id="sidebar-mount"></div>
+<main class="main">
+  <div class="page-header">
+    <div><h1>Model</h1><p>LightGBM churn prediction model — metrics, features, and performance</p></div>
+    <div class="header-actions">
+      <span style="font-size:11px;color:var(--muted);padding:6px 12px;background:var(--surface);border:1px solid var(--border);border-radius:6px;font-family:var(--mono)">LightGBM v1.0 · Trained 2024-03-31</span>
+    </div>
+  </div>
+
+  <div id="metricKPIs" class="loading"><span class="spinner"></span></div>
+
+  <div class="two-col">
+    <div class="card">
+      <div class="card-title">Top 15 Feature Importances</div>
+      <canvas id="featChart" height="320"></canvas>
+    </div>
+    <div class="card">
+      <div class="card-title">Confusion Matrix <span class="card-subtitle">test set (600 customers)</span></div>
+      <div id="confMatrix"></div>
+      <div style="margin-top:20px">
+        <div class="card-title" style="margin-bottom:12px">Model Configuration</div>
+        <div id="modelConfig"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">How the Model Works <span class="card-subtitle">explainer for non-technical stakeholders</span></div>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:8px">
+      <div style="background:var(--surface2);border-radius:10px;padding:16px;border-left:3px solid var(--accent)">
+        <div style="font-size:20px;margin-bottom:8px">1️⃣</div>
+        <div style="font-weight:700;font-size:13px;margin-bottom:6px">Data Collection</div>
+        <div style="font-size:12px;color:var(--muted)">6 datasets merged: orders, support tickets, web events, campaigns, demographics — all from before the snapshot date to prevent data leakage.</div>
+      </div>
+      <div style="background:var(--surface2);border-radius:10px;padding:16px;border-left:3px solid var(--accent2)">
+        <div style="font-size:20px;margin-bottom:8px">2️⃣</div>
+        <div style="font-weight:700;font-size:13px;margin-bottom:6px">Feature Engineering</div>
+        <div style="font-size:12px;color:var(--muted)">32 features engineered: recency, frequency, monetary value, return rate, CSAT, digital activity, campaign response — all computed per customer.</div>
+      </div>
+      <div style="background:var(--surface2);border-radius:10px;padding:16px;border-left:3px solid var(--gold)">
+        <div style="font-size:20px;margin-bottom:8px">3️⃣</div>
+        <div style="font-weight:700;font-size:13px;margin-bottom:6px">Model Training</div>
+        <div style="font-size:12px;color:var(--muted)">LightGBM trained on 1,800 customers (60%), validated on 600, tested on 600. Class imbalance handled via scale_pos_weight. Early stopping at 50 rounds.</div>
+      </div>
+      <div style="background:var(--surface2);border-radius:10px;padding:16px;border-left:3px solid var(--green)">
+        <div style="font-size:20px;margin-bottom:8px">4️⃣</div>
+        <div style="font-weight:700;font-size:13px;margin-bottom:6px">Threshold Tuning</div>
+        <div style="font-size:12px;color:var(--muted)">Threshold set at 0.49 to maximise F1 score. Business prefers high recall — missing a churner costs more than a false alarm coupon.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:20px">
+    <div class="card-title">Responsible Use Guidelines</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px">
+      <div>
+        <div style="font-size:12px;font-weight:700;color:var(--green);margin-bottom:10px">✅ Appropriate Uses</div>
+        ${['Triggering personalised win-back email campaigns','Prioritising which customers the retention team calls','Adjusting loyalty program outreach frequency','Informing product decisions about high-churn categories'].map(t=>`<div style="font-size:12px;padding:6px 10px;background:rgba(16,185,129,.08);border-radius:6px;margin-bottom:6px">${t}</div>`).join('')}
+      </div>
+      <div>
+        <div style="font-size:12px;font-weight:700;color:var(--red);margin-bottom:10px">❌ Inappropriate Uses</div>
+        ${['Denying service or promotions based solely on churn score','Sharing scores with third parties or advertisers','Using scores older than 30 days without rescoring','Automating irreversible actions without human review'].map(t=>`<div style="font-size:12px;padding:6px 10px;background:rgba(239,68,68,.08);border-radius:6px;margin-bottom:6px">${t}</div>`).join('')}
+      </div>
+    </div>
+  </div>
+</main>
+<div id="toast" class="toast"></div>
+<script src="/static/js/shared.js"></script>
+<script>
+document.getElementById('sidebar-mount').innerHTML = renderSidebar();
+
+async function init() {
+  const data = await apiGet('/api/model/metrics');
+  const m = data.metrics;
+
+  document.getElementById('metricKPIs').innerHTML = `
+    <div class="kpi-grid kpi-grid-4" style="margin-bottom:24px">
+      <div class="kpi-card c-green"><div class="kpi-label">F1 Score</div><div class="kpi-value c-green">${(m.test_f1*100).toFixed(1)}%</div><div class="kpi-sub">harmonic mean of precision & recall</div></div>
+      <div class="kpi-card c-blue"><div class="kpi-label">AUC-ROC</div><div class="kpi-value c-blue">${(m.test_auc_roc*100).toFixed(1)}%</div><div class="kpi-sub">discrimination ability</div></div>
+      <div class="kpi-card c-purple"><div class="kpi-label">Recall</div><div class="kpi-value c-purple">${(m.test_recall*100).toFixed(1)}%</div><div class="kpi-sub">churners correctly caught</div></div>
+      <div class="kpi-card c-yellow"><div class="kpi-label">Precision</div><div class="kpi-value c-yellow">${(m.test_precision*100).toFixed(1)}%</div><div class="kpi-sub">of flagged, actually churned</div></div>
+    </div>`;
+
+  // Feature importance chart
+  const fi = data.feature_importances;
+  new Chart(document.getElementById('featChart'), {
+    type:'bar',
+    data:{
+      labels: fi.map(f=>f.feature),
+      datasets:[{data:fi.map(f=>f.importance),
+        backgroundColor:'rgba(232,67,147,.7)',borderRadius:4}]
+    },
+    options:{indexAxis:'y',plugins:{legend:{display:false}},
+      scales:{x:{ticks:{color:'#6b6b8a',font:{family:'JetBrains Mono',size:9}},grid:{color:'#1e1e2e'}},
+               y:{ticks:{color:'#9090b0',font:{family:'JetBrains Mono',size:9}},grid:{color:'#1e1e2e'}}}}
+  });
+
+  // Confusion matrix
+  const cm = data.confusion_matrix;
+  document.getElementById('confMatrix').innerHTML = `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;max-width:300px">
+      <div style="background:rgba(16,185,129,.15);border:1px solid rgba(16,185,129,.3);border-radius:8px;padding:16px;text-align:center">
+        <div style="font-size:10px;color:var(--muted);margin-bottom:4px">TRUE POSITIVE</div>
+        <div style="font-size:28px;font-weight:800;color:var(--green);font-family:var(--mono)">${cm.TP}</div>
+        <div style="font-size:10px;color:var(--muted)">Correctly caught churners</div>
+      </div>
+      <div style="background:rgba(245,158,11,.15);border:1px solid rgba(245,158,11,.3);border-radius:8px;padding:16px;text-align:center">
+        <div style="font-size:10px;color:var(--muted);margin-bottom:4px">FALSE POSITIVE</div>
+        <div style="font-size:28px;font-weight:800;color:var(--yellow);font-family:var(--mono)">${cm.FP}</div>
+        <div style="font-size:10px;color:var(--muted)">Retained, flagged as churner</div>
+      </div>
+      <div style="background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.3);border-radius:8px;padding:16px;text-align:center">
+        <div style="font-size:10px;color:var(--muted);margin-bottom:4px">FALSE NEGATIVE</div>
+        <div style="font-size:28px;font-weight:800;color:var(--red);font-family:var(--mono)">${cm.FN}</div>
+        <div style="font-size:10px;color:var(--muted)">Churners we missed</div>
+      </div>
+      <div style="background:rgba(59,130,246,.15);border:1px solid rgba(59,130,246,.3);border-radius:8px;padding:16px;text-align:center">
+        <div style="font-size:10px;color:var(--muted);margin-bottom:4px">TRUE NEGATIVE</div>
+        <div style="font-size:28px;font-weight:800;color:var(--blue);font-family:var(--mono)">${cm.TN}</div>
+        <div style="font-size:10px;color:var(--muted)">Correctly retained</div>
+      </div>
+    </div>`;
+
+  // Model config
+  const mi = data.model_info;
+  document.getElementById('modelConfig').innerHTML = Object.entries(mi).map(([k,v])=>`
+    <div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);font-size:12px">
+      <span style="color:var(--muted);font-family:var(--mono)">${k}</span>
+      <span style="font-weight:600">${v}</span>
+    </div>`).join('');
+}
+
+init().catch(console.error);
+</script>
+</body></html>

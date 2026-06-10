@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reports — Churn Intelligence</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/shared.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+<div id="sidebar-mount"></div>
+<main class="main">
+  <div class="page-header">
+    <div><h1>Reports</h1><p>Campaigns, flagged reviews, and audit log</p></div>
+    <div class="header-actions">
+      <button class="btn btn-secondary" onclick="exportHighRisk()">⬇ Export High Risk</button>
+    </div>
+  </div>
+
+  <!-- Summary KPIs -->
+  <div id="reportKPIs" class="loading"><span class="spinner"></span></div>
+
+  <!-- Tabs -->
+  <div style="display:flex;gap:4px;margin-bottom:20px;background:var(--surface);
+    border:1px solid var(--border);border-radius:10px;padding:4px;width:fit-content">
+    <button class="tab-btn active" onclick="switchTab('campaigns')">🎯 Campaigns</button>
+    <button class="tab-btn" onclick="switchTab('flags')">🚩 Flagged Reviews</button>
+    <button class="tab-btn" onclick="switchTab('audit')">📋 Audit Log</button>
+  </div>
+
+  <!-- Campaigns Tab -->
+  <div id="tab-campaigns">
+    <div class="table-card">
+      <div class="table-header">
+        <div class="table-title">Campaign List <span id="campCount" style="color:var(--muted);font-size:12px;font-weight:400;margin-left:8px"></span></div>
+        <div class="table-controls">
+          <select class="filter-select" id="campStatusFilter" onchange="loadCampaigns()">
+            <option value="all">All Status</option>
+            <option value="pending">Pending</option>
+            <option value="sent">Sent</option>
+            <option value="converted">Converted</option>
+            <option value="cancelled">Cancelled</option>
+          </select>
+        </div>
+      </div>
+      <div id="campTable"><div class="loading"><span class="spinner"></span></div></div>
+      <div class="pagination" id="campPagination"></div>
+    </div>
+  </div>
+
+  <!-- Flags Tab -->
+  <div id="tab-flags" style="display:none">
+    <div class="table-card">
+      <div class="table-header">
+        <div class="table-title">Flagged Reviews <span id="flagCount" style="color:var(--muted);font-size:12px;font-weight:400;margin-left:8px"></span></div>
+        <div class="table-controls">
+          <select class="filter-select" id="flagStatusFilter" onchange="loadFlags()">
+            <option value="all">All Status</option>
+            <option value="open">Open</option>
+            <option value="resolved">Resolved</option>
+          </select>
+          <select class="filter-select" id="flagPriorityFilter" onchange="loadFlags()">
+            <option value="all">All Priority</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+          </select>
+        </div>
+      </div>
+      <div id="flagTable"><div class="loading"><span class="spinner"></span></div></div>
+      <div class="pagination" id="flagPagination"></div>
+    </div>
+  </div>
+
+  <!-- Audit Tab -->
+  <div id="tab-audit" style="display:none">
+    <div class="card">
+      <div class="card-title">Audit Log <span class="card-subtitle">all actions taken on customers</span></div>
+      <div id="auditList"><div class="loading"><span class="spinner"></span></div></div>
+      <div class="pagination" id="auditPagination"></div>
+    </div>
+  </div>
+</main>
+
+<!-- Update Campaign Modal -->
+<div class="modal-overlay" id="updateCampModal">
+  <div class="modal modal-sm">
+    <button class="modal-close" onclick="closeModal('updateCampModal')">✕</button>
+    <div class="modal-title">Update Campaign</div>
+    <input type="hidden" id="updateCampId">
+    <div class="form-group">
+      <label class="form-label">Status</label>
+      <select class="form-control" id="updateCampStatus">
+        <option value="pending">Pending</option>
+        <option value="sent">Sent</option>
+        <option value="converted">Converted</option>
+        <option value="cancelled">Cancelled</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Notes</label>
+      <textarea class="form-control" id="updateCampNotes" rows="2"></textarea>
+    </div>
+    <button class="btn btn-primary" style="width:100%" onclick="submitCampUpdate()">Update Campaign</button>
+  </div>
+</div>
+
+<!-- Resolve Flag Modal -->
+<div class="modal-overlay" id="resolveFlagModal">
+  <div class="modal modal-sm">
+    <button class="modal-close" onclick="closeModal('resolveFlagModal')">✕</button>
+    <div class="modal-title">Update Flag</div>
+    <input type="hidden" id="resolveFlagId">
+    <div class="form-group">
+      <label class="form-label">Status</label>
+      <select class="form-control" id="resolveFlagStatus">
+        <option value="open">Open</option>
+        <option value="resolved">Resolved</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Assign To</label>
+      <input class="form-control" id="resolveFlagAssignee" value="analyst">
+    </div>
+    <div class="form-group">
+      <label class="form-label">Notes</label>
+      <textarea class="form-control" id="resolveFlagNotes" rows="2"></textarea>
+    </div>
+    <button class="btn btn-primary" style="width:100%" onclick="submitFlagUpdate()">Update Flag</button>
+  </div>
+</div>
+
+<style>
+.tab-btn{background:none;border:none;color:var(--muted);padding:8px 16px;border-radius:7px;
+  font-family:var(--font);font-size:13px;font-weight:600;cursor:pointer;transition:all .2s;}
+.tab-btn.active{background:var(--accent);color:#fff;}
+.tab-btn:hover:not(.active){color:var(--text);background:var(--border);}
+</style>
+<div id="toast" class="toast"></div>
+<script src="/static/js/shared.js"></script>
+<script>
+document.getElementById('sidebar-mount').innerHTML = renderSidebar();
+let campPage=1, flagPage=1, auditPage=1;
+
+async function init() {
+  const [stats, summary] = await Promise.all([apiGet('/api/campaigns/stats'), apiGet('/api/summary')]);
+  document.getElementById('reportKPIs').innerHTML = `
+    <div class="kpi-grid kpi-grid-4" style="margin-bottom:24px">
+      <div class="kpi-card c-blue"><div class="kpi-label">Total Campaigns</div>
+        <div class="kpi-value c-blue">${stats.by_status.reduce((a,b)=>a+b.cnt,0)}</div><div class="kpi-sub">all time</div></div>
+      <div class="kpi-card c-yellow"><div class="kpi-label">Pending Campaigns</div>
+        <div class="kpi-value c-yellow">${summary.pending_campaigns}</div><div class="kpi-sub">awaiting action</div></div>
+      <div class="kpi-card c-red"><div class="kpi-label">Open Flags</div>
+        <div class="kpi-value c-red">${summary.open_flags}</div><div class="kpi-sub">need review</div></div>
+      <div class="kpi-card c-green"><div class="kpi-label">Converted</div>
+        <div class="kpi-value c-green">${(stats.by_status.find(s=>s.status==='converted')||{cnt:0}).cnt}</div>
+        <div class="kpi-sub">campaigns won</div></div>
+    </div>`;
+  loadCampaigns();
+}
+
+function switchTab(tab) {
+  ['campaigns','flags','audit'].forEach(t=>{
+    document.getElementById(`tab-${t}`).style.display = t===tab?'block':'none';
+  });
+  document.querySelectorAll('.tab-btn').forEach((b,i)=>{
+    b.classList.toggle('active',['campaigns','flags','audit'][i]===tab);
+  });
+  if(tab==='campaigns') loadCampaigns();
+  if(tab==='flags') loadFlags();
+  if(tab==='audit') loadAudit();
+}
+
+async function loadCampaigns(page=1) {
+  campPage=page;
+  const status = document.getElementById('campStatusFilter').value;
+  const params = new URLSearchParams({page,page_size:50,...(status!=='all'&&{status})});
+  const data = await apiGet('/api/campaigns?'+params);
+  document.getElementById('campCount').textContent=`(${data.total})`;
+  if(!data.campaigns.length){
+    document.getElementById('campTable').innerHTML='<div class="empty-state"><div class="empty-icon">🎯</div><div class="empty-title">No campaigns yet</div><div class="empty-sub">Add customers to campaigns from the Customers page</div></div>';
+    document.getElementById('campPagination').innerHTML=''; return;
+  }
+  document.getElementById('campTable').innerHTML=`
+    <table><thead><tr>
+      <th>Customer ID</th><th>Campaign</th><th>Type</th><th>Discount</th>
+      <th>Risk</th><th>Churn %</th><th>Spend</th><th>Status</th><th>Created</th><th>Action</th>
+    </tr></thead><tbody>
+    ${data.campaigns.map(c=>`<tr>
+      <td><span class="cid">${c.customer_id}</span></td>
+      <td style="font-size:12px;max-width:150px">${c.campaign_name}</td>
+      <td style="font-size:11px;color:var(--muted)">${c.campaign_type.replace(/_/g,' ')}</td>
+      <td style="font-family:var(--mono)">${c.discount_pct}%</td>
+      <td>${riskBadge(c.risk_label)}</td>
+      <td>${probBar(c.churn_probability)}</td>
+      <td style="font-family:var(--mono)">${moneyFmt(c.total_spend)}</td>
+      <td>${statusBadge(c.status)}</td>
+      <td style="font-size:11px;color:var(--muted);font-family:var(--mono)">${c.created_at.split('T')[0]}</td>
+      <td><button class="btn btn-sm btn-secondary" onclick="openUpdateCamp(${c.id},'${c.status}','${c.notes||''}')">Edit</button></td>
+    </tr>`).join('')}
+    </tbody></table>`;
+  const tp=Math.ceil(data.total/50);
+  document.getElementById('campPagination').innerHTML=`
+    <div class="page-info">Page ${page} of ${tp}</div>
+    <div style="display:flex;gap:8px">
+      <button class="page-btn" onclick="loadCampaigns(${page-1})" ${page===1?'disabled':''}>← Prev</button>
+      <button class="page-btn" onclick="loadCampaigns(${page+1})" ${page>=tp?'disabled':''}>Next →</button>
+    </div>`;
+}
+
+async function loadFlags(page=1) {
+  flagPage=page;
+  const status   = document.getElementById('flagStatusFilter').value;
+  const priority = document.getElementById('flagPriorityFilter').value;
+  const params = new URLSearchParams({page,page_size:50,
+    ...(status!=='all'&&{status}), ...(priority!=='all'&&{priority})});
+  const data = await apiGet('/api/flags?'+params);
+  document.getElementById('flagCount').textContent=`(${data.total})`;
+  if(!data.flags.length){
+    document.getElementById('flagTable').innerHTML='<div class="empty-state"><div class="empty-icon">🚩</div><div class="empty-title">No flags yet</div><div class="empty-sub">Flag customers for review from the Customers page</div></div>';
+    document.getElementById('flagPagination').innerHTML=''; return;
+  }
+  document.getElementById('flagTable').innerHTML=`
+    <table><thead><tr>
+      <th>Customer ID</th><th>Reason</th><th>Priority</th><th>City</th>
+      <th>Risk</th><th>CSAT</th><th>Assigned To</th><th>Status</th><th>Created</th><th>Action</th>
+    </tr></thead><tbody>
+    ${data.flags.map(f=>`<tr>
+      <td><span class="cid">${f.customer_id}</span></td>
+      <td style="font-size:11px;max-width:180px">${f.reason}</td>
+      <td>${priorityBadge(f.priority)}</td>
+      <td style="font-size:12px">${f.city}</td>
+      <td>${riskBadge(f.risk_label)}</td>
+      <td style="font-family:var(--mono);color:${f.avg_csat<3?'var(--red)':'inherit'}">${Number(f.avg_csat).toFixed(1)}</td>
+      <td style="font-size:11px;color:var(--muted)">${f.assigned_to}</td>
+      <td>${statusBadge(f.status)}</td>
+      <td style="font-size:11px;color:var(--muted);font-family:var(--mono)">${f.created_at.split('T')[0]}</td>
+      <td><button class="btn btn-sm btn-secondary" onclick="openResolveFlag(${f.id},'${f.status}','${f.assigned_to}','${f.notes||''}')">Edit</button></td>
+    </tr>`).join('')}
+    </tbody></table>`;
+  const tp=Math.ceil(data.total/50);
+  document.getElementById('flagPagination').innerHTML=`
+    <div class="page-info">Page ${page} of ${tp}</div>
+    <div style="display:flex;gap:8px">
+      <button class="page-btn" onclick="loadFlags(${page-1})" ${page===1?'disabled':''}>← Prev</button>
+      <button class="page-btn" onclick="loadFlags(${page+1})" ${page>=tp?'disabled':''}>Next →</button>
+    </div>`;
+}
+
+async function loadAudit(page=1) {
+  auditPage=page;
+  const data = await apiGet(`/api/audit_log?page=${page}&page_size=50`);
+  if(!data.logs.length){
+    document.getElementById('auditList').innerHTML='<div class="empty-state"><div class="empty-icon">📋</div><div class="empty-title">No actions yet</div></div>';
+    return;
+  }
+  document.getElementById('auditList').innerHTML = data.logs.map(l=>`
+    <div class="audit-item">
+      <div class="audit-dot"></div>
+      <div style="flex:1">
+        <div class="audit-action">${l.action} <span style="font-family:var(--mono);font-size:11px;color:var(--accent)">${l.customer_id||''}</span></div>
+        <div class="audit-detail">${l.details||''} · by ${l.performed_by}</div>
+      </div>
+      <div class="audit-time">${l.performed_at.replace('T',' ').split('.')[0]}</div>
+    </div>`).join('');
+  const tp=Math.ceil(data.total/50);
+  document.getElementById('auditPagination').innerHTML=`
+    <div class="page-info">Page ${page} of ${tp} · ${data.total} total actions</div>
+    <div style="display:flex;gap:8px">
+      <button class="page-btn" onclick="loadAudit(${page-1})" ${page===1?'disabled':''}>← Prev</button>
+      <button class="page-btn" onclick="loadAudit(${page+1})" ${page>=tp?'disabled':''}>Next →</button>
+    </div>`;
+}
+
+function openUpdateCamp(id, status, notes) {
+  document.getElementById('updateCampId').value = id;
+  document.getElementById('updateCampStatus').value = status;
+  document.getElementById('updateCampNotes').value = notes;
+  openModal('updateCampModal');
+}
+
+async function submitCampUpdate() {
+  const id = document.getElementById('updateCampId').value;
+  try {
+    await apiPatch('/api/campaigns/'+id, {
+      status: document.getElementById('updateCampStatus').value,
+      notes:  document.getElementById('updateCampNotes').value,
+    });
+    closeModal('updateCampModal');
+    showToast('Campaign updated','success');
+    loadCampaigns(campPage);
+  } catch(e) { showToast(e.message,'error'); }
+}
+
+function openResolveFlag(id, status, assignee, notes) {
+  document.getElementById('resolveFlagId').value = id;
+  document.getElementById('resolveFlagStatus').value = status;
+  document.getElementById('resolveFlagAssignee').value = assignee;
+  document.getElementById('resolveFlagNotes').value = notes;
+  openModal('resolveFlagModal');
+}
+
+async function submitFlagUpdate() {
+  const id = document.getElementById('resolveFlagId').value;
+  try {
+    await apiPatch('/api/flags/'+id, {
+      status:      document.getElementById('resolveFlagStatus').value,
+      assigned_to: document.getElementById('resolveFlagAssignee').value,
+      notes:       document.getElementById('resolveFlagNotes').value,
+    });
+    closeModal('resolveFlagModal');
+    showToast('Flag updated','success');
+    loadFlags(flagPage);
+  } catch(e) { showToast(e.message,'error'); }
+}
+
+function exportHighRisk() {
+  window.location.href = '/api/customers/export?risk_label=high_risk';
+  showToast('Downloading high risk customers...','success');
+}
+
+init().catch(console.error);
+</script>
+</body></html>

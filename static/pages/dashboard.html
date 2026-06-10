@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dashboard — Churn Intelligence</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/shared.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+<div id="sidebar-mount"></div>
+<main class="main">
+  <div class="page-header">
+    <div><h1>Dashboard</h1><p>Real-time customer churn risk overview</p></div>
+    <div class="header-actions">
+      <span style="font-size:11px;color:var(--muted);font-family:var(--mono)">Snapshot: <span style="color:var(--accent)">2024-03-31</span></span>
+    </div>
+  </div>
+
+  <div class="kpi-grid kpi-grid-5" id="kpiGrid"><div class="loading"><span class="spinner"></span>Loading...</div></div>
+
+  <div class="two-col">
+    <div class="card">
+      <div class="card-title">Risk Distribution <span class="card-subtitle">by customer count</span></div>
+      <canvas id="donutChart" height="200"></canvas>
+    </div>
+    <div class="card">
+      <div class="card-title">Churn Rate by City <span class="card-subtitle">all cities</span></div>
+      <canvas id="cityChart" height="200"></canvas>
+    </div>
+  </div>
+
+  <div class="two-col">
+    <div class="card">
+      <div class="card-title">Probability Distribution <span class="card-subtitle">histogram</span></div>
+      <canvas id="histChart" height="180"></canvas>
+    </div>
+    <div class="card">
+      <div class="card-title">Churn by Acquisition Channel</div>
+      <canvas id="channelChart" height="180"></canvas>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:0">
+    <div class="card-title">Customer Segments Overview</div>
+    <div id="segmentOverview" class="loading"><span class="spinner"></span></div>
+  </div>
+</main>
+<div id="toast" class="toast"></div>
+<script src="/static/js/shared.js"></script>
+<script>
+document.getElementById('sidebar-mount').innerHTML = renderSidebar();
+
+const CHART_DEFAULTS = {
+  color:'#6b6b8a',
+  plugins:{legend:{labels:{color:'#6b6b8a',font:{family:'JetBrains Mono',size:11}}}},
+  scales:{x:{ticks:{color:'#6b6b8a',font:{family:'JetBrains Mono',size:10}},grid:{color:'#1e1e2e'}},
+           y:{ticks:{color:'#6b6b8a',font:{family:'JetBrains Mono',size:10}},grid:{color:'#1e1e2e'}}}
+};
+
+async function init() {
+  const [summary, city, hist, channels, segs] = await Promise.all([
+    apiGet('/api/summary'), apiGet('/api/city_stats'),
+    apiGet('/api/risk_distribution'), apiGet('/api/churn_by_channel'),
+    apiGet('/api/segments')
+  ]);
+  renderKPIs(summary);
+  renderDonut(summary);
+  renderCity(city);
+  renderHist(hist);
+  renderChannel(channels);
+  renderSegments(segs);
+}
+
+function renderKPIs(d) {
+  document.getElementById('kpiGrid').innerHTML = `
+    <div class="kpi-card c-red"><div class="kpi-label">High Risk</div>
+      <div class="kpi-value c-red">${d.high_risk.toLocaleString()}</div>
+      <div class="kpi-sub">customers at risk</div></div>
+    <div class="kpi-card c-yellow"><div class="kpi-label">Medium Risk</div>
+      <div class="kpi-value c-yellow">${d.medium_risk.toLocaleString()}</div>
+      <div class="kpi-sub">needs monitoring</div></div>
+    <div class="kpi-card c-green"><div class="kpi-label">Low Risk</div>
+      <div class="kpi-value c-green">${d.low_risk.toLocaleString()}</div>
+      <div class="kpi-sub">healthy customers</div></div>
+    <div class="kpi-card c-pink"><div class="kpi-label">Avg Churn Rate</div>
+      <div class="kpi-value c-pink">${d.churn_rate_pct}%</div>
+      <div class="kpi-sub">predicted probability</div></div>
+    <div class="kpi-card c-purple"><div class="kpi-label">Revenue at Risk</div>
+      <div class="kpi-value c-purple">₹${(d.revenue_at_risk/1e6).toFixed(1)}M</div>
+      <div class="kpi-sub">${d.pending_campaigns} campaigns · ${d.open_flags} flags</div></div>
+  `;
+}
+
+function renderDonut(d) {
+  new Chart(document.getElementById('donutChart'), {
+    type:'doughnut',
+    data:{
+      labels:['High Risk','Medium Risk','Low Risk'],
+      datasets:[{data:[d.high_risk,d.medium_risk,d.low_risk],
+        backgroundColor:['#ef4444','#f59e0b','#10b981'],
+        borderColor:'#111118',borderWidth:3}]
+    },
+    options:{cutout:'65%',plugins:{legend:{position:'right',
+      labels:{color:'#6b6b8a',font:{family:'JetBrains Mono',size:11},padding:16}}}}
+  });
+}
+
+function renderCity(data) {
+  new Chart(document.getElementById('cityChart'), {
+    type:'bar',
+    data:{
+      labels:data.map(d=>d.city),
+      datasets:[{label:'Churn Rate',
+        data:data.map(d=>+(d.avg_churn*100).toFixed(1)),
+        backgroundColor:data.map(d=>d.avg_churn>.65?'#ef4444':d.avg_churn>.55?'#f59e0b':'#10b981'),
+        borderRadius:4}]
+    },
+    options:{...CHART_DEFAULTS,indexAxis:'y',plugins:{legend:{display:false}}}
+  });
+}
+
+function renderHist(data) {
+  new Chart(document.getElementById('histChart'), {
+    type:'bar',
+    data:{
+      labels:data.map(d=>d.range),
+      datasets:[{label:'Customers',data:data.map(d=>d.count),
+        backgroundColor:'rgba(232,67,147,.6)',borderRadius:4}]
+    },
+    options:{...CHART_DEFAULTS,plugins:{legend:{display:false}}}
+  });
+}
+
+function renderChannel(data) {
+  new Chart(document.getElementById('channelChart'), {
+    type:'bar',
+    data:{
+      labels:data.map(d=>d.channel),
+      datasets:[{label:'Churn Rate %',
+        data:data.map(d=>+(d.avg_churn*100).toFixed(1)),
+        backgroundColor:'rgba(124,58,237,.7)',borderRadius:4}]
+    },
+    options:{...CHART_DEFAULTS,plugins:{legend:{display:false}}}
+  });
+}
+
+function renderSegments(segs) {
+  const colors = {Champions:'#f59e0b','At-Risk':'#ef4444',Loyal:'#10b981',
+                  'Discount-Sensitive':'#a78bfa',Dormant:'#6b6b8a'};
+  document.getElementById('segmentOverview').innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(${segs.length},1fr);gap:12px">
+      ${segs.map(s=>`
+        <div style="background:var(--surface2);border-radius:10px;padding:16px;text-align:center;border:1px solid var(--border)">
+          <div style="font-size:11px;font-weight:700;color:${colors[s.segment]||'#f0f0f8'};text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">${s.segment}</div>
+          <div style="font-size:26px;font-weight:800;font-family:var(--mono);color:${colors[s.segment]||'#f0f0f8'}">${s.cnt}</div>
+          <div style="font-size:11px;color:var(--muted);margin-top:4px">${(s.avg_churn*100).toFixed(0)}% avg churn</div>
+          <div style="font-size:11px;color:var(--muted)">₹${(s.avg_spend/1000).toFixed(0)}K avg spend</div>
+        </div>`).join('')}
+    </div>`;
+}
+
+init().catch(console.error);
+</script>
+</body></html>

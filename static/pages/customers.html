@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Customers — Churn Intelligence</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/shared.css">
+</head>
+<body>
+<div id="sidebar-mount"></div>
+<main class="main">
+  <div class="page-header">
+    <div><h1>Customers</h1><p>All 3,000 customers with real-time churn scores</p></div>
+    <div class="header-actions">
+      <button class="btn btn-secondary" onclick="exportCSV()">⬇ Export CSV</button>
+    </div>
+  </div>
+
+  <div class="table-card">
+    <div class="table-header">
+      <div class="table-title">Customer Churn Scores <span id="tableCount" style="color:var(--muted);font-size:12px;font-weight:400;margin-left:8px"></span></div>
+      <div class="table-controls">
+        <input class="search-box" id="searchBox" placeholder="Search ID..." oninput="handleSearch()">
+        <select class="filter-select" id="riskFilter" onchange="handleFilter()">
+          <option value="all">All Risk</option>
+          <option value="high_risk">🔴 High</option>
+          <option value="medium_risk">🟡 Medium</option>
+          <option value="low_risk">🟢 Low</option>
+        </select>
+        <select class="filter-select" id="segFilter" onchange="handleFilter()">
+          <option value="all">All Segments</option>
+          <option value="Champions">Champions</option>
+          <option value="Loyal">Loyal</option>
+          <option value="At-Risk">At-Risk</option>
+          <option value="Discount-Sensitive">Discount-Sensitive</option>
+          <option value="Dormant">Dormant</option>
+        </select>
+        <select class="filter-select" id="cityFilter" onchange="handleFilter()">
+          <option value="all">All Cities</option>
+          <option>Mumbai</option><option>Delhi</option><option>Bengaluru</option>
+          <option>Hyderabad</option><option>Pune</option><option>Chennai</option>
+          <option>Kolkata</option><option>Ahmedabad</option><option>Jaipur</option><option>Lucknow</option>
+        </select>
+      </div>
+    </div>
+    <div id="tableWrap"><div class="loading"><span class="spinner"></span>Loading...</div></div>
+    <div class="pagination" id="pagination"></div>
+  </div>
+</main>
+
+<!-- Customer Detail Modal -->
+<div class="modal-overlay" id="custModal">
+  <div class="modal" id="custModalContent"></div>
+</div>
+
+<!-- Campaign Modal -->
+<div class="modal-overlay" id="campModal">
+  <div class="modal modal-sm">
+    <button class="modal-close" onclick="closeModal('campModal')">✕</button>
+    <div class="modal-title">Add to Campaign</div>
+    <input type="hidden" id="campCustomerId">
+    <div class="form-group">
+      <label class="form-label">Campaign Type</label>
+      <select class="form-control" id="campType">
+        <option value="win_back_email">Win-back Email</option>
+        <option value="discount_sms">Discount SMS</option>
+        <option value="loyalty_push">Loyalty Push</option>
+        <option value="new_launch_email">New Launch Email</option>
+        <option value="referral_campaign">Referral Campaign</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Campaign Name</label>
+      <input class="form-control" id="campName" placeholder="e.g. June Win-back">
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Discount %</label>
+        <input class="form-control" id="campDiscount" type="number" min="0" max="50" value="10">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Analyst Name</label>
+        <input class="form-control" id="campAnalyst" value="analyst">
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Notes</label>
+      <textarea class="form-control" id="campNotes" rows="2" placeholder="Optional notes..."></textarea>
+    </div>
+    <button class="btn btn-primary" style="width:100%" onclick="submitCampaign()">🎯 Add to Campaign</button>
+  </div>
+</div>
+
+<!-- Flag Modal -->
+<div class="modal-overlay" id="flagModal">
+  <div class="modal modal-sm">
+    <button class="modal-close" onclick="closeModal('flagModal')">✕</button>
+    <div class="modal-title">Flag for Review</div>
+    <input type="hidden" id="flagCustomerId">
+    <div class="form-group">
+      <label class="form-label">Reason</label>
+      <select class="form-control" id="flagReason">
+        <option value="High churn risk — manual review needed">High churn risk</option>
+        <option value="Unresolved support complaint">Unresolved complaint</option>
+        <option value="High value customer at risk">High value at risk</option>
+        <option value="Suspicious return pattern">Suspicious returns</option>
+        <option value="Other">Other</option>
+      </select>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Priority</label>
+        <select class="form-control" id="flagPriority">
+          <option value="high">High</option>
+          <option value="medium" selected>Medium</option>
+          <option value="low">Low</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Analyst Name</label>
+        <input class="form-control" id="flagAnalyst" value="analyst">
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Notes</label>
+      <textarea class="form-control" id="flagNotes" rows="2" placeholder="Optional notes..."></textarea>
+    </div>
+    <button class="btn btn-danger" style="width:100%;justify-content:center" onclick="submitFlag()">🚩 Flag for Review</button>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+<script src="/static/js/shared.js"></script>
+<script>
+document.getElementById('sidebar-mount').innerHTML = renderSidebar();
+
+let currentPage=1, sortBy='churn_probability', sortOrder='desc';
+
+async function loadCustomers() {
+  document.getElementById('tableWrap').innerHTML = '<div class="loading"><span class="spinner"></span>Loading...</div>';
+  const params = new URLSearchParams({
+    page:currentPage, page_size:50, sort_by:sortBy, order:sortOrder,
+    risk_label: document.getElementById('riskFilter').value,
+    segment:    document.getElementById('segFilter').value,
+    city:       document.getElementById('cityFilter').value,
+    search:     document.getElementById('searchBox').value,
+  });
+  const data = await apiGet('/api/customers?' + params);
+  document.getElementById('tableCount').textContent = `(${data.total.toLocaleString()})`;
+
+  if (!data.customers.length) {
+    document.getElementById('tableWrap').innerHTML = '<div class="empty-state"><div class="empty-icon">🔍</div><div class="empty-title">No customers found</div><div class="empty-sub">Try adjusting your filters</div></div>';
+    document.getElementById('pagination').innerHTML = '';
+    return;
+  }
+
+  document.getElementById('tableWrap').innerHTML = `
+    <table>
+      <thead><tr>
+        <th onclick="setSort('customer_id')">Customer ID</th>
+        <th onclick="setSort('risk_label')">Risk</th>
+        <th onclick="setSort('churn_probability')">Churn Prob ${sortBy==='churn_probability'?(sortOrder==='desc'?'↓':'↑'):''}</th>
+        <th onclick="setSort('segment')">Segment</th>
+        <th onclick="setSort('city')">City</th>
+        <th onclick="setSort('recency_days')">Last Order ${sortBy==='recency_days'?(sortOrder==='desc'?'↓':'↑'):''}</th>
+        <th onclick="setSort('total_orders')">Orders</th>
+        <th onclick="setSort('total_spend')">Total Spend</th>
+        <th onclick="setSort('ticket_count')">Tickets</th>
+        <th onclick="setSort('avg_csat')">CSAT</th>
+        <th>Actions</th>
+      </tr></thead>
+      <tbody>${data.customers.map(c => `
+        <tr>
+          <td>
+            <span class="cid" onclick="openDetail('${c.customer_id}')">${c.customer_id}</span>
+            ${c.is_flagged?'<span class="flag-icon" title="Flagged"> 🚩</span>':''}
+            ${c.in_campaign?'<span class="camp-icon" title="In campaign"> 📧</span>':''}
+          </td>
+          <td>${riskBadge(c.risk_label)}</td>
+          <td>${probBar(c.churn_probability)}</td>
+          <td><span class="seg-tag">${c.segment}</span></td>
+          <td style="font-size:12px">${c.city}</td>
+          <td style="font-family:var(--mono);font-size:11px">${recencyLabel(c.recency_days)}</td>
+          <td style="font-family:var(--mono)">${c.total_orders}</td>
+          <td style="font-family:var(--mono)">${moneyFmt(c.total_spend)}</td>
+          <td style="font-family:var(--mono);color:${c.ticket_count>=3?'var(--red)':c.ticket_count>=1?'var(--yellow)':'var(--green)'}">${c.ticket_count}</td>
+          <td style="font-family:var(--mono)">${Number(c.avg_csat).toFixed(1)}</td>
+          <td>
+            <div style="display:flex;gap:4px">
+              <button class="btn btn-sm btn-success" onclick="openCampaignModal('${c.customer_id}')" ${c.in_campaign?'disabled title="Already in campaign"':''}>🎯</button>
+              <button class="btn btn-sm btn-danger" onclick="openFlagModal('${c.customer_id}')" ${c.is_flagged?'disabled title="Already flagged"':''}>🚩</button>
+            </div>
+          </td>
+        </tr>`).join('')}
+      </tbody>
+    </table>`;
+
+  const totalPages = Math.ceil(data.total / 50);
+  document.getElementById('pagination').innerHTML = `
+    <div class="page-info">Page ${data.page} of ${totalPages} · ${data.total.toLocaleString()} results</div>
+    <div style="display:flex;gap:8px">
+      <button class="page-btn" onclick="goTo(${currentPage-1})" ${currentPage===1?'disabled':''}>← Prev</button>
+      <button class="page-btn" onclick="goTo(${currentPage+1})" ${currentPage>=totalPages?'disabled':''}>Next →</button>
+    </div>`;
+}
+
+async function openDetail(id) {
+  const c = await apiGet('/api/customer/'+id);
+  const mc = document.getElementById('custModalContent');
+  mc.innerHTML = `
+    <button class="modal-close" onclick="closeModal('custModal')">✕</button>
+    <div style="font-family:var(--mono);font-size:11px;color:var(--accent);margin-bottom:4px">${c.customer_id}</div>
+    <div style="font-size:20px;font-weight:800;margin-bottom:4px">${c.gender==='F'?'👩':'👨'} ${c.city} · Age ${c.age}</div>
+    <div style="margin-bottom:16px;display:flex;gap:8px;align-items:center">
+      ${riskBadge(c.risk_label)}
+      <span class="seg-tag">${c.segment}</span>
+      ${c.is_loyalty_member?'<span style="font-size:10px;color:var(--gold)">⭐ Loyalty Member</span>':''}
+    </div>
+    <div style="font-size:36px;font-weight:800;font-family:var(--mono);color:${probColor(c.churn_probability)};margin-bottom:16px">
+      ${Math.round(c.churn_probability*100)}% <span style="font-size:14px;color:var(--muted)">churn probability</span>
+    </div>
+    <div class="modal-grid">
+      <div class="modal-stat"><div class="modal-stat-label">Total Orders</div><div class="modal-stat-val">${c.total_orders}</div></div>
+      <div class="modal-stat"><div class="modal-stat-label">Total Spend</div><div class="modal-stat-val">${moneyFmt(c.total_spend)}</div></div>
+      <div class="modal-stat"><div class="modal-stat-label">Last Order</div><div class="modal-stat-val">${recencyLabel(c.recency_days)}</div></div>
+      <div class="modal-stat"><div class="modal-stat-label">Last Active</div><div class="modal-stat-val">${recencyLabel(c.last_active_days)}</div></div>
+      <div class="modal-stat"><div class="modal-stat-label">Tickets</div><div class="modal-stat-val" style="color:${c.ticket_count>=3?'var(--red)':'inherit'}">${c.ticket_count}</div></div>
+      <div class="modal-stat"><div class="modal-stat-label">Avg CSAT</div><div class="modal-stat-val" style="color:${c.avg_csat<3?'var(--red)':c.avg_csat<4?'var(--yellow)':'var(--green)'}">${Number(c.avg_csat).toFixed(1)}/5</div></div>
+      <div class="modal-stat"><div class="modal-stat-label">Return Rate</div><div class="modal-stat-val">${Math.round(c.return_rate*100)}%</div></div>
+      <div class="modal-stat"><div class="modal-stat-label">Tenure</div><div class="modal-stat-val">${c.tenure_days}d</div></div>
+    </div>
+    <div class="section-title" style="margin-top:4px">⚠ Risk Drivers</div>
+    ${c.risk_drivers.map(d=>`<div class="driver-item"><span style="color:var(--red)">▶</span>${d}</div>`).join('')}
+    ${c.audit_log&&c.audit_log.length?`
+      <div class="section-title" style="margin-top:16px">📋 Recent Activity</div>
+      ${c.audit_log.slice(0,5).map(l=>`
+        <div class="audit-item">
+          <div class="audit-dot"></div>
+          <div><div class="audit-action">${l.action}</div><div class="audit-detail">${l.details||''}</div></div>
+          <div class="audit-time">${l.performed_at.split('T')[0]}</div>
+        </div>`).join('')}`:''}
+    <div style="margin-top:16px;display:flex;gap:8px">
+      <button class="btn btn-success" style="flex:1;justify-content:center" onclick="closeModal('custModal');openCampaignModal('${c.customer_id}')">🎯 Campaign</button>
+      <button class="btn btn-danger" style="flex:1;justify-content:center" onclick="closeModal('custModal');openFlagModal('${c.customer_id}')">🚩 Flag</button>
+    </div>`;
+  openModal('custModal');
+}
+
+function openCampaignModal(id) {
+  document.getElementById('campCustomerId').value = id;
+  document.getElementById('campName').value = `Campaign for ${id}`;
+  openModal('campModal');
+}
+
+function openFlagModal(id) {
+  document.getElementById('flagCustomerId').value = id;
+  openModal('flagModal');
+}
+
+async function submitCampaign() {
+  const id = document.getElementById('campCustomerId').value;
+  try {
+    await apiPost('/api/campaigns', {
+      customer_id:   id,
+      campaign_type: document.getElementById('campType').value,
+      campaign_name: document.getElementById('campName').value,
+      discount_pct:  parseInt(document.getElementById('campDiscount').value)||0,
+      notes:         document.getElementById('campNotes').value,
+      created_by:    document.getElementById('campAnalyst').value,
+    });
+    closeModal('campModal');
+    showToast(`${id} added to campaign ✓`,'success');
+    loadCustomers();
+  } catch(e) { showToast(e.message,'error'); }
+}
+
+async function submitFlag() {
+  const id = document.getElementById('flagCustomerId').value;
+  try {
+    await apiPost('/api/flags', {
+      customer_id: id,
+      reason:      document.getElementById('flagReason').value,
+      priority:    document.getElementById('flagPriority').value,
+      notes:       document.getElementById('flagNotes').value,
+      created_by:  document.getElementById('flagAnalyst').value,
+    });
+    closeModal('flagModal');
+    showToast(`${id} flagged for review ✓`,'success');
+    loadCustomers();
+  } catch(e) { showToast(e.message,'error'); }
+}
+
+function exportCSV() {
+  const risk = document.getElementById('riskFilter').value;
+  const seg  = document.getElementById('segFilter').value;
+  window.location.href = `/api/customers/export?risk_label=${risk}&segment=${seg}`;
+  showToast('Download started','success');
+}
+
+function handleSearch() { currentPage=1; loadCustomers(); }
+function handleFilter() { currentPage=1; loadCustomers(); }
+function setSort(col) {
+  if(sortBy===col) sortOrder=sortOrder==='desc'?'asc':'desc';
+  else { sortBy=col; sortOrder='desc'; }
+  loadCustomers();
+}
+function goTo(p) { currentPage=p; loadCustomers(); window.scrollTo(0,0); }
+
+loadCustomers();
+</script>
+</body></html>
